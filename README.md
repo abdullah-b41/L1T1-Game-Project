@@ -1,16 +1,37 @@
 # The Ultimate Golf
 
-A 2D mini-golf game made in C with raylib for the BUET CSE 102 game project.
+A four-level 2D mini-golf game built in C with [raylib](https://www.raylib.com/) for the BUET CSE 102 game project.
+
+## Features
+
+- Four themed levels:
+  - **Foundry**
+  - **Shoreline**
+  - **Event Horizon**
+  - **Lost Temple**
+- Physics-based ball movement, friction, and collision response
+- Interactive obstacles and hazards, including moving platforms, magnets, lasers, traps, and teleportation
+- Three difficulty modes with different stroke limits, obstacle speeds, and aim assistance
+- Player profiles, per-level scoring, and a local leaderboard
+- Persistent scores stored in `scores.txt`
+- Menus, sound effects, music, and scalable rendering
+
+## Built With
+
+- **C11**
+- **raylib 6.0**
+- **raymath**
 
 ## Requirements
 
-- C compiler
+- A C compiler with C11 support
 - raylib 6.0
-- All files inside `the_ultimate_golf/assets/`
+- `pkg-config`
+- The files in `the_ultimate_golf/assets/`
 
-## Build & Run
+## Build and Run
 
-Install raylib 6.0, then from the project root:
+Install raylib 6.0, then run the following commands from the project root:
 
 ```bash
 cd the_ultimate_golf
@@ -18,26 +39,49 @@ gcc -std=c11 the_ultimate_golf.c -I../raylib/include $(pkg-config --cflags --lib
 ./the_ultimate_golf
 ```
 
-Run the executable from `the_ultimate_golf/` so the asset paths work correctly.
+> [!IMPORTANT]
+> Run the executable from `the_ultimate_golf/`. The game uses relative paths to load its assets.
+
+## How to Play
+
+1. Enter a player name.
+2. Select one of the four levels.
+3. Choose a difficulty.
+4. Click and drag away from the ball to aim and set the shot strength.
+5. Release the mouse button to shoot.
+6. Reach the hole before exceeding the stroke limit.
 
 ## Controls
 
-- **Left mouse:** Aim and shoot
-- **Mouse:** Menus and level selection
-- **Escape:** Exit / go back
+| Input | Action |
+| --- | --- |
+| Left mouse drag and release | Aim and shoot |
+| Mouse | Navigate menus and select levels |
+| `R` | Restart the current level |
+| `Esc` | Return to the previous screen or exit |
+
+## Difficulty Modes
+
+| Mode | Stroke Limit | Obstacle Speed | Aim Preview |
+| --- | --- | --- | --- |
+| Easy | Increased | Slower | Longer |
+| Medium | Standard | Standard | Medium |
+| Hard | Reduced | Faster | Disabled |
 
 ## Project Structure
 
 ```text
-raylib/include/          raylib headers
+raylib/
+└── include/                  raylib headers
+
 the_ultimate_golf/
-├── the_ultimate_golf.c  source code
-└── assets/              game assets
+├── assets/                   textures, music, and sound effects
+└── the_ultimate_golf.c       game source code
 ```
 
-## Credits
+## Team
 
 - **2505093 — Abdullah Al Nafi**
 - **2505114 — Syed Abdul Fahim**
 
-BUET CSE — CSE 102 Game Project
+Developed for the **BUET CSE 102 Game Project**.
