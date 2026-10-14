@@ -2,6 +2,10 @@
 
 A four-level 2D mini-golf game built in C with [raylib](https://www.raylib.com/) for the BUET CSE 102 game project.
 
+![Gameplay preview of the Event Horizon level](docs/gameplay-preview.png)
+
+*Level 3 — Event Horizon*
+
 ## Features
 
 - Four themed levels:
