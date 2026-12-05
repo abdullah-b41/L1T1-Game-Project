@@ -1,0 +1,124 @@
+name: LiveNiro - launch and assets
+on:
+  push:
+    branches: [liveniro-test]
+    paths:
+      - '.github/workflows/liveniro-launch.yml'
+permissions:
+  contents: read
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout game
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned LiveNiro
+        uses: actions/checkout@v4
+        with:
+          repository: Kairo-2081/LiveNiro
+          ref: 9727d059607ee3a672d02c7f3cf370a3ba67cb95
+          path: .liveniro-tool
+          persist-credentials: false
+      - name: Preinstall Raylib 6.0 using equivalent build flags
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          mkdir -p "$LN_TMP"
+          source .liveniro-tool/src/lib/common.sh
+          apt_install build-essential cmake pkg-config file libgl1-mesa-dev libglu1-mesa-dev libgl1-mesa-dri
+          apt_install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+          retry_network git -c advice.detachedHead=false clone -q --depth 1 --branch 6.0 https://github.com/raysan5/raylib.git "$LN_TMP/raylib"
+          git -C "$LN_TMP/raylib" rev-parse HEAD
+          cmake -S "$LN_TMP/raylib" -B "$LN_TMP/raylib/build" -DBUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+          cmake --build "$LN_TMP/raylib/build" -j "$(nproc)"
+          sudo_if_needed cmake --install "$LN_TMP/raylib/build"
+          pkg-config --modversion raylib
+          [[ "$(pkg-config --modversion raylib)" =~ ^6[.]0([.]0)?$ ]]
+      - name: Detect dependencies, install and compile
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "FAIL at line $LINENO (exit $?): $BASH_COMMAND" >&2' ERR
+          export LN_HOME="$PWD/.liveniro-tool/src"
+          export PROJECT_DIR="$PWD/the_ultimate_golf"
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          mkdir -p "$LN_TMP"
+          source "$LN_HOME/lib/common.sh"
+          source "$LN_HOME/lib/detect.sh"
+          source "$LN_HOME/stacks/cpp.sh"
+          cd "$PROJECT_DIR"
+          echo '=== Game bundled header ==='
+          grep -E '^#define RAYLIB_VERSION(_MAJOR|_MINOR|_PATCH)? ' ../raylib/include/raylib.h
+          echo '=== Preinstalled raylib ==='
+          pkg-config --modversion raylib
+          echo '=== LiveNiro stack_setup ==='
+          stack_setup
+          printf 'Detected libraries: %s\n' "${CPP_LIBS[*]}"
+          cpp_has raylib
+          echo '=== Installed raylib ==='
+          pkg-config --modversion raylib
+          [[ "$(pkg-config --modversion raylib)" =~ ^6[.]0([.]0)?$ ]]
+          echo '=== LiveNiro stack_build ==='
+          stack_build
+          test -n "$CPP_BIN"
+          test -x "$CPP_BIN"
+          file "$CPP_BIN"
+          is_elf_exe "$CPP_BIN"
+          echo 'PASS: Linux executable built'
+      - name: Launch on LiveNiro virtual display and inspect assets
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export LN_HOME="$PWD/.liveniro-tool/src"
+          export PROJECT_DIR="$PWD/the_ultimate_golf"
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          source "$LN_HOME/lib/common.sh"
+          source "$LN_HOME/lib/display.sh"
+          source "$LN_HOME/stacks/cpp.sh"
+          apt_install xvfb ffmpeg xdotool x11-utils
+          cd "$PROJECT_DIR"
+          CPP_BIN="$(cpp_build_dir cpp)/app"
+          test -x "$CPP_BIN"
+          APP_LOG="$LN_TMP/app.log"
+          cleanup() {
+            echo '=== Complete application log ==='
+            if [[ -f "$APP_LOG" ]]; then cat "$APP_LOG"; fi
+            stop_app
+            stop_display
+          }
+          trap cleanup EXIT
+          echo "Working directory: $PWD"
+          echo '=== Asset path preflight ==='
+          python3 - <<'PY'
+          import pathlib, re
+          source = pathlib.Path("the_ultimate_golf.c").read_text()
+          paths = sorted(set(re.findall(r'"(assets/[^"]+)"', source)))
+          missing = [p for p in paths if not pathlib.Path(p).is_file()]
+          print(f"Referenced unique asset paths: {len(paths)}")
+          print(f"Missing paths: {len(missing)}")
+          for p in missing:
+              print("MISSING:", p)
+          PY
+          start_display 1920x1080
+          RUN_CMD="$(stack_run_command)"
+          echo "Run command: $RUN_CMD"
+          setsid bash -c "$RUN_CMD" >"$APP_LOG" 2>&1 &
+          APP_PID=$!
+          WIN="$(wait_for_window "" 40 "$APP_PID")"
+          echo "Detected window: $WIN"
+          echo "Window title: $(window_name "$WIN")"
+          sleep 10
+          kill -0 "$APP_PID"
+          read -r WX WY WW WH < <(window_box "$WIN")
+          echo "Window geometry: $WX $WY $WW $WH"
+          [[ "$(window_name "$WIN")" == "the ultimate golf" ]]
+          [[ "$WW" -ge 100 && "$WH" -ge 100 ]]
+          echo 'PASS: expected window detected and application alive after 10 seconds'
+          echo '=== Startup log warnings/errors ==='
+          grep -Ei 'warning|error|failed|could not|not loaded' "$APP_LOG" || true
+          echo '=== Startup asset results ==='
+          grep -Ei 'FILEIO|IMAGE:|TEXTURE:|WAVE:|AUDIO:|STREAM:|MUSIC:' "$APP_LOG" || true
