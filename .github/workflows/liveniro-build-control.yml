@@ -1,0 +1,71 @@
+name: LiveNiro - Raylib 6.0 control build
+on:
+  push:
+    branches: [liveniro-test]
+    paths:
+      - '.github/workflows/liveniro-build-control.yml'
+permissions:
+  contents: read
+jobs:
+  build-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout game
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned LiveNiro
+        uses: actions/checkout@v4
+        with:
+          repository: Kairo-2081/LiveNiro
+          ref: 9727d059607ee3a672d02c7f3cf370a3ba67cb95
+          path: .liveniro-tool
+          persist-credentials: false
+      - name: Preinstall Raylib 6.0 using equivalent build flags
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          mkdir -p "$LN_TMP"
+          source .liveniro-tool/src/lib/common.sh
+          apt_install build-essential cmake pkg-config file libgl1-mesa-dev libglu1-mesa-dev libgl1-mesa-dri
+          apt_install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+          retry_network git -c advice.detachedHead=false clone -q --depth 1 --branch 6.0 https://github.com/raysan5/raylib.git "$LN_TMP/raylib"
+          git -C "$LN_TMP/raylib" rev-parse HEAD
+          cmake -S "$LN_TMP/raylib" -B "$LN_TMP/raylib/build" -DBUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+          cmake --build "$LN_TMP/raylib/build" -j "$(nproc)"
+          sudo_if_needed cmake --install "$LN_TMP/raylib/build"
+          pkg-config --modversion raylib
+          [[ "$(pkg-config --modversion raylib)" =~ ^6[.]0([.]0)?$ ]]
+      - name: Detect dependencies, install and compile
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "FAIL at line $LINENO (exit $?): $BASH_COMMAND" >&2' ERR
+          export LN_HOME="$PWD/.liveniro-tool/src"
+          export PROJECT_DIR="$PWD/the_ultimate_golf"
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          mkdir -p "$LN_TMP"
+          source "$LN_HOME/lib/common.sh"
+          source "$LN_HOME/lib/detect.sh"
+          source "$LN_HOME/stacks/cpp.sh"
+          cd "$PROJECT_DIR"
+          echo '=== Game bundled header ==='
+          grep -E '^#define RAYLIB_VERSION(_MAJOR|_MINOR|_PATCH)? ' ../raylib/include/raylib.h
+          echo '=== Preinstalled raylib ==='
+          pkg-config --modversion raylib
+          echo '=== LiveNiro stack_setup ==='
+          stack_setup
+          printf 'Detected libraries: %s\n' "${CPP_LIBS[*]}"
+          cpp_has raylib
+          echo '=== Installed raylib ==='
+          pkg-config --modversion raylib
+          [[ "$(pkg-config --modversion raylib)" =~ ^6[.]0([.]0)?$ ]]
+          echo '=== LiveNiro stack_build ==='
+          stack_build
+          test -n "$CPP_BIN"
+          test -x "$CPP_BIN"
+          file "$CPP_BIN"
+          is_elf_exe "$CPP_BIN"
+          echo 'PASS: Linux executable built'
