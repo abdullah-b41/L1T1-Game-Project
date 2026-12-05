@@ -1,0 +1,39 @@
+name: LiveNiro - stack detection
+on:
+  push:
+    branches: [liveniro-test]
+    paths:
+      - '.github/workflows/liveniro-detect.yml'
+permissions:
+  contents: read
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout game
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned LiveNiro
+        uses: actions/checkout@v4
+        with:
+          repository: Kairo-2081/LiveNiro
+          ref: 9727d059607ee3a672d02c7f3cf370a3ba67cb95
+          path: .liveniro-tool
+          persist-credentials: false
+      - name: Verify automatic stack detection
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source .liveniro-tool/src/lib/common.sh
+          source .liveniro-tool/src/lib/detect.sh
+          project="$PWD/the_ultimate_golf"
+          test -f "$project/the_ultimate_golf.c"
+          actual="$(detect_stack "$project")"
+          printf 'Expected: cpp\nActual: %s\n' "$actual"
+          if [[ "$actual" != cpp ]]; then
+            explain_detection "$project"
+            exit 1
+          fi
+          printf 'PASS: stack detection\n'
