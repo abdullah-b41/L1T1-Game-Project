@@ -1,0 +1,54 @@
+name: LiveNiro - dependencies and build
+on:
+  push:
+    branches: [liveniro-test]
+    paths:
+      - '.github/workflows/liveniro-build.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout game
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned LiveNiro
+        uses: actions/checkout@v4
+        with:
+          repository: Kairo-2081/LiveNiro
+          ref: 9727d059607ee3a672d02c7f3cf370a3ba67cb95
+          path: .liveniro-tool
+          persist-credentials: false
+      - name: Detect dependencies, install and compile
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "FAIL at line $LINENO (exit $?): $BASH_COMMAND" >&2' ERR
+          export LN_HOME="$PWD/.liveniro-tool/src"
+          export PROJECT_DIR="$PWD/the_ultimate_golf"
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          mkdir -p "$LN_TMP"
+          source "$LN_HOME/lib/common.sh"
+          source "$LN_HOME/lib/detect.sh"
+          source "$LN_HOME/stacks/cpp.sh"
+          cd "$PROJECT_DIR"
+          echo '=== Game bundled header ==='
+          grep -E '^#define RAYLIB_VERSION(_MAJOR|_MINOR|_PATCH)? ' ../raylib/include/raylib.h
+          echo '=== Preinstalled raylib ==='
+          pkg-config --modversion raylib || true
+          echo '=== LiveNiro stack_setup ==='
+          stack_setup
+          printf 'Detected libraries: %s\n' "${CPP_LIBS[*]}"
+          cpp_has raylib
+          echo '=== Installed raylib ==='
+          pkg-config --modversion raylib || true
+          echo '=== LiveNiro stack_build ==='
+          stack_build
+          test -n "$CPP_BIN"
+          test -x "$CPP_BIN"
+          file "$CPP_BIN"
+          is_elf_exe "$CPP_BIN"
+          echo 'PASS: Linux executable built'
