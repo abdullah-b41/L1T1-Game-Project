@@ -1,0 +1,199 @@
+name: LiveNiro - mouse click duration control
+on:
+  push:
+    branches: [liveniro-test]
+    paths:
+      - '.github/workflows/liveniro-click-control.yml'
+permissions:
+  contents: read
+jobs:
+  click-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout game
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned LiveNiro
+        uses: actions/checkout@v4
+        with:
+          repository: Kairo-2081/LiveNiro
+          ref: 9727d059607ee3a672d02c7f3cf370a3ba67cb95
+          path: .liveniro-tool
+          persist-credentials: false
+      - name: Preinstall Raylib 6.0 using equivalent build flags
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          mkdir -p "$LN_TMP"
+          source .liveniro-tool/src/lib/common.sh
+          apt_install build-essential cmake pkg-config file libgl1-mesa-dev libglu1-mesa-dev libgl1-mesa-dri
+          apt_install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+          retry_network git -c advice.detachedHead=false clone -q --depth 1 --branch 6.0 https://github.com/raysan5/raylib.git "$LN_TMP/raylib"
+          git -C "$LN_TMP/raylib" rev-parse HEAD
+          cmake -S "$LN_TMP/raylib" -B "$LN_TMP/raylib/build" -DBUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+          cmake --build "$LN_TMP/raylib/build" -j "$(nproc)"
+          sudo_if_needed cmake --install "$LN_TMP/raylib/build"
+          pkg-config --modversion raylib
+          [[ "$(pkg-config --modversion raylib)" =~ ^6[.]0([.]0)?$ ]]
+      - name: Detect dependencies, install and compile
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "FAIL at line $LINENO (exit $?): $BASH_COMMAND" >&2' ERR
+          export LN_HOME="$PWD/.liveniro-tool/src"
+          export PROJECT_DIR="$PWD/the_ultimate_golf"
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          mkdir -p "$LN_TMP"
+          source "$LN_HOME/lib/common.sh"
+          source "$LN_HOME/lib/detect.sh"
+          source "$LN_HOME/stacks/cpp.sh"
+          cd "$PROJECT_DIR"
+          echo '=== Game bundled header ==='
+          grep -E '^#define RAYLIB_VERSION(_MAJOR|_MINOR|_PATCH)? ' ../raylib/include/raylib.h
+          echo '=== Preinstalled raylib ==='
+          pkg-config --modversion raylib
+          echo '=== LiveNiro stack_setup ==='
+          stack_setup
+          printf 'Detected libraries: %s\n' "${CPP_LIBS[*]}"
+          cpp_has raylib
+          echo '=== Installed raylib ==='
+          pkg-config --modversion raylib
+          [[ "$(pkg-config --modversion raylib)" =~ ^6[.]0([.]0)?$ ]]
+          echo '=== LiveNiro stack_build ==='
+          stack_build
+          test -n "$CPP_BIN"
+          test -x "$CPP_BIN"
+          file "$CPP_BIN"
+          is_elf_exe "$CPP_BIN"
+          echo 'PASS: Linux executable built'
+      - name: Compare native and timed mouse clicks on fresh launches
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export LN_HOME="$PWD/.liveniro-tool/src"
+          export PROJECT_DIR="$PWD/the_ultimate_golf"
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          export EVIDENCE="$PWD/.click-evidence"
+          mkdir -p "$EVIDENCE" "$LN_TMP/pulse"
+          chmod 700 "$LN_TMP/pulse"
+          source "$LN_HOME/lib/common.sh"
+          source "$LN_HOME/lib/display.sh"
+          source "$LN_HOME/lib/input.sh"
+          source "$LN_HOME/lib/live.sh"
+          source "$LN_HOME/stacks/cpp.sh"
+          apt_install xvfb ffmpeg xdotool x11-utils pulseaudio pulseaudio-utils tesseract-ocr
+          live_audio_start
+          [[ "$(pactl get-default-sink)" == live ]]
+          cd "$PROJECT_DIR"
+          CPP_BIN="$(cpp_build_dir cpp)/app"
+          test -x "$CPP_BIN"
+          RUN_CMD="$(stack_run_command)"
+          start_display 1920x1080
+          cleanup() {
+            stop_app
+            stop_display
+          }
+          trap cleanup EXIT
+          snapshot() {
+            ffmpeg -nostdin -loglevel error -y -f x11grab -video_size "${WW}x${WH}" -i "${DISPLAY}+${WX},${WY}" -frames:v 1 "$EVIDENCE/$trial-$1.png"
+          }
+          launch_fresh() {
+            APP_LOG="$EVIDENCE/$trial-app.log"
+            setsid bash -c "$RUN_CMD" >"$APP_LOG" 2>&1 &
+            APP_PID=$!
+            WIN="$(wait_for_window "" 40 "$APP_PID")"
+            sleep 2
+            read -r WX WY WW WH < <(window_box "$WIN")
+            [[ "$(window_name "$WIN")" == "the ultimate golf" ]]
+            [[ "$WX $WY $WW $WH" == "0 0 1920 1080" ]]
+            xdotool windowfocus "$WIN"
+          }
+          press_at() {
+            local x="$1" y="$2" duration="$3"
+            run_action "move $x $y" 1
+            sleep 1
+            if [[ "$duration" == native ]]; then
+              run_action "click $x $y" 2
+            else
+              xdotool mousedown 1
+              sleep "$duration"
+              xdotool mouseup 1
+            fi
+          }
+          assert_screen() {
+            local want="$1" label="$2"
+            if (expect_text "$want" 8 1); then
+              echo "SCREEN_ASSERT $trial $label PASS"
+              return 0
+            else
+              echo "SCREEN_ASSERT $trial $label FAIL"
+              return 1
+            fi
+          }
+          for trial in native 0.05 0.20; do
+            echo "=== TRIAL $trial ==="
+            launch_fresh
+            run_action "hold space 0.3" 1
+            sleep 1
+            snapshot name-entry
+            if ! assert_screen "WHO IS PLAYING" name-entry; then
+              echo "TRIAL_RESULT $trial precondition-failed"
+              stop_app
+              continue
+            fi
+            run_action "type LIVENIRO" 2
+            sleep 1
+            run_action "key Return" 3
+            sleep 2
+            snapshot menu
+            if ! assert_screen "LEVEL 1" menu; then
+              echo "TRIAL_RESULT $trial precondition-failed"
+              stop_app
+              continue
+            fi
+            press_at 490 350 "$trial"
+            sleep 1
+            snapshot after-level-click
+            if ! assert_screen CHAD difficulty; then
+              echo "TRIAL_RESULT $trial difficulty-not-asserted"
+              stop_app
+              continue
+            fi
+            press_at 960 580 "$trial"
+            sleep 1
+            snapshot after-difficulty-click
+            if ! assert_screen STROKES gameplay; then
+              echo "TRIAL_RESULT $trial gameplay-not-asserted"
+              stop_app
+              continue
+            fi
+            sleep 2
+            snapshot gameplay-stable
+            kill -0 "$APP_PID"
+            run_action "key Escape" 4
+            sleep 1
+            snapshot return-menu
+            if assert_screen "LEVEL 1" return-menu; then
+              echo "TRIAL_RESULT $trial gameplay-and-return-pass"
+              touch "$EVIDENCE/$trial-passed"
+            else
+              echo "TRIAL_RESULT $trial return-not-asserted"
+            fi
+            stop_app
+            sleep 1
+          done
+          echo '=== Trial summary ==='
+          ls -l "$EVIDENCE"
+          test -f "$EVIDENCE/0.20-passed"
+          echo 'PASS: controlled 200ms click enters gameplay and returns to menu'
+      - name: Upload click test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: liveniro-click-control
+          path: .click-evidence
+          include-hidden-files: true
+          if-no-files-found: warn
