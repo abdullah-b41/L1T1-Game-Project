@@ -1,0 +1,150 @@
+name: LiveNiro - isolated edge case controls
+on:
+  push:
+    branches: [liveniro-test]
+    paths:
+      - '.github/workflows/liveniro-edge.yml'
+permissions:
+  contents: read
+jobs:
+  edge-cases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout game
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned LiveNiro
+        uses: actions/checkout@v4
+        with:
+          repository: Kairo-2081/LiveNiro
+          ref: 9727d059607ee3a672d02c7f3cf370a3ba67cb95
+          path: .liveniro-tool
+          persist-credentials: false
+      - name: Preinstall Raylib 6.0 using equivalent build flags
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          mkdir -p "$LN_TMP"
+          source .liveniro-tool/src/lib/common.sh
+          apt_install build-essential cmake pkg-config file libgl1-mesa-dev libglu1-mesa-dev libgl1-mesa-dri
+          apt_install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+          retry_network git -c advice.detachedHead=false clone -q --depth 1 --branch 6.0 https://github.com/raysan5/raylib.git "$LN_TMP/raylib"
+          git -C "$LN_TMP/raylib" rev-parse HEAD
+          cmake -S "$LN_TMP/raylib" -B "$LN_TMP/raylib/build" -DBUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+          cmake --build "$LN_TMP/raylib/build" -j "$(nproc)"
+          sudo_if_needed cmake --install "$LN_TMP/raylib/build"
+          pkg-config --modversion raylib
+          [[ "$(pkg-config --modversion raylib)" =~ ^6[.]0([.]0)?$ ]]
+      - name: Start verified virtual audio workaround
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export LN_TMP="$RUNNER_TEMP/liveniro-audio"
+          mkdir -p "$LN_TMP/pulse"
+          chmod 700 "$LN_TMP/pulse"
+          source .liveniro-tool/src/lib/common.sh
+          source .liveniro-tool/src/lib/live.sh
+          apt_install pulseaudio pulseaudio-utils
+          live_audio_start
+          [[ "$(pactl get-default-sink)" == live ]]
+          printf 'PULSE_SERVER=%s\nPULSE_RUNTIME_PATH=%s\nSDL_AUDIODRIVER=%s\n' "$PULSE_SERVER" "$PULSE_RUNTIME_PATH" "$SDL_AUDIODRIVER" >> "$GITHUB_ENV"
+      - name: Run isolated edge cases using original LiveNiro entrypoint
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ROOT="$PWD"
+          EVIDENCE="$ROOT/.edge-evidence"
+          ORIGINAL_TEMP="$RUNNER_TEMP"
+          mkdir -p "$EVIDENCE" "$ORIGINAL_TEMP/edge-tools"
+          export LN_TMP="$ORIGINAL_TEMP/edge-tools"
+          source .liveniro-tool/src/lib/common.sh
+          apt_install xvfb ffmpeg xdotool x11-utils tesseract-ocr
+          cases=(baseline unknown-command coordinates-positive coordinates-negative early-exit script-overrun zero-duration negative-duration invalid-duration expect-malformed expect-timeout)
+          printf 'case\tconfigured_duration\texit_code\twall_ms\n' > "$EVIDENCE/results.tsv"
+          for name in "${cases[@]}"; do
+            case "$name" in
+              baseline) duration=4; script=$'wait 1\nhold space 0.3\nwait 1' ;;
+              unknown-command) duration=5; script=$'wait 1\nnot_a_real_command\nsh echo AFTER_UNKNOWN_COMMAND\nhold space 0.3\nwait 1' ;;
+              coordinates-positive) duration=5; script=$'move 2500 1400\nsh echo POSITIVE_OUT_OF_BOUNDS; xdotool getmouselocation --shell\nclick 2500 1400\nsh echo AFTER_OUT_OF_BOUNDS_CLICK; xdotool getmouselocation --shell\nwait 1' ;;
+              coordinates-negative) duration=5; script=$'move -100 -100\nsh echo NEGATIVE_OUT_OF_BOUNDS; xdotool getmouselocation --shell\nclick -100 -100\nsh echo AFTER_OUT_OF_BOUNDS_CLICK; xdotool getmouselocation --shell\nwait 1' ;;
+              early-exit) duration=16; script=$'wait 1\nhold space 0.3\nwait 1\ntype LIVENIRO\nwait 1\nhold Return 0.2\nwait 2\nhold Escape 0.2\nwait 1\nsh echo AFTER_ESCAPE; xdotool search --onlyvisible --name "the ultimate golf" || true' ;;
+              script-overrun) duration=2; script=$'wait 5\nsh echo ACTION_AFTER_RECORDING_LIMIT; date +%s.%N\nhold space 0.3' ;;
+              zero-duration) duration=0; script='' ;;
+              negative-duration) duration=-1; script='' ;;
+              invalid-duration) duration=not-a-number; script='' ;;
+              expect-malformed) duration=6; script='expect nonsense' ;;
+              expect-timeout) duration=6; script=$'wait 0.5\nexpect text="ZZZ_NEVER_VISIBLE_75391" 2\nsh echo AFTER_FAILED_EXPECT' ;;
+            esac
+            echo "=== EDGE_CASE $name duration=$duration ==="
+            dir="$EVIDENCE/$name"
+            mkdir -p "$dir" "$ORIGINAL_TEMP/edge-$name"
+            printf '%s\n' "$script" > "$dir/actions.txt"
+            : > "$dir/outputs.txt"
+            : > "$dir/summary.md"
+            begin=$(date +%s%3N)
+            set +e
+            env RUNNER_TEMP="$ORIGINAL_TEMP/edge-$name" \
+              GITHUB_OUTPUT="$dir/outputs.txt" GITHUB_STEP_SUMMARY="$dir/summary.md" \
+              LN_PATH=the_ultimate_golf LN_STACK=auto LN_SERVICES=none \
+              LN_WAIT_TIMEOUT=40 LN_WARMUP=2 LN_SCREEN=1920x1080 LN_FPS=15 LN_GIF_WIDTH=800 \
+              LN_DURATION="$duration" LN_ACTIONS="$script" LN_SCENES="" \
+              LN_NAME="$name" LN_OUTPUT_DIR=".edge-evidence/$name/media" LN_README="" \
+              timeout --kill-after=10s 120s bash "$ROOT/.liveniro-tool/src/liveniro.sh" 2>&1 | tee "$dir/entrypoint.log"
+            rc=${PIPESTATUS[0]}
+            set -e
+            elapsed=$(( $(date +%s%3N) - begin ))
+            printf '%s\t%s\t%s\t%s\n' "$name" "$duration" "$rc" "$elapsed" >> "$EVIDENCE/results.tsv"
+            echo "EDGE_RESULT $name duration=$duration rc=$rc wall_ms=$elapsed"
+            for f in app.log ffmpeg.log xvfb.log; do
+              p="$ORIGINAL_TEMP/edge-$name/liveniro/$f"
+              if [[ -f "$p" ]]; then cp "$p" "$dir/$f"; fi
+            done
+          done
+          python3 - "$EVIDENCE" <<'PY'
+          import csv, pathlib, subprocess, json, hashlib, sys
+          root=pathlib.Path(sys.argv[1])
+          rows=list(csv.DictReader((root/"results.tsv").open(),delimiter="\t"))
+          assert len(rows)==11
+          results=[]
+          for row in rows:
+              case=row["case"]
+              d=root/case
+              item=dict(row)
+              item["media"]={}
+              for p in sorted((d/"media").glob("*")):
+                  if not p.is_file(): continue
+                  info={"bytes":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
+                  try:
+                      v=json.loads(subprocess.check_output(["ffprobe","-v","error","-count_frames","-show_streams","-show_format","-of","json",str(p)],stderr=subprocess.STDOUT))
+                      video=next(s for s in v["streams"] if s["codec_type"]=="video")
+                      info.update({"dimensions":[video["width"],video["height"]],"duration":v["format"].get("duration"),"frames":video.get("nb_read_frames"),"codec":video["codec_name"]})
+                      if p.suffix==".mp4":
+                          raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(p),"-vf","scale=64:36,format=gray","-f","rawvideo","-pix_fmt","gray","-"],stderr=subprocess.PIPE)
+                          n=64*36
+                          chunks=[raw[i:i+n] for i in range(0,len(raw),n) if len(raw[i:i+n])==n]
+                          black=[i for i,f in enumerate(chunks) if sum(f)/n<3 and max(f)-min(f)<15]
+                          info.update({"decoded_frames":len(chunks),"black_frames":len(black),"first_black_frame":black[0] if black else None,"last_black_frame":black[-1] if black else None,"unique_downsampled_frames":len(set(hashlib.sha256(f).digest() for f in chunks))})
+                  except (subprocess.CalledProcessError, StopIteration, KeyError, ValueError) as exc:
+                      info["decode_error"]=str(exc)
+                  item["media"][p.name]=info
+              results.append(item)
+              print("EDGE_MEDIA "+json.dumps(item),flush=True)
+          (root/"inspection.json").write_text(json.dumps(results,indent=2))
+          files=sorted(p for p in root.rglob("*") if p.is_file())
+          (root/"SHA256SUMS").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(root)}\n" for p in files))
+          print("PASS: all eleven case results collected; expected failures not treated as collection failure")
+          PY
+          git diff --exit-code -- README.md the_ultimate_golf/the_ultimate_golf.c
+          git -C .liveniro-tool diff --exit-code
+          echo 'PASS: both source codes unchanged'
+      - name: Upload edge-case evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: liveniro-edge-evidence
+          path: .edge-evidence
+          include-hidden-files: true
+          if-no-files-found: warn
