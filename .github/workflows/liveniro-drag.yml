@@ -1,0 +1,205 @@
+name: LiveNiro - recorded golf drag test
+on:
+  push:
+    branches: [liveniro-test]
+    paths:
+      - '.github/workflows/liveniro-drag.yml'
+permissions:
+  contents: read
+jobs:
+  drag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout game
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned LiveNiro
+        uses: actions/checkout@v4
+        with:
+          repository: Kairo-2081/LiveNiro
+          ref: 9727d059607ee3a672d02c7f3cf370a3ba67cb95
+          path: .liveniro-tool
+          persist-credentials: false
+      - name: Preinstall Raylib 6.0 using equivalent build flags
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export LN_TMP="$RUNNER_TEMP/liveniro-build"
+          mkdir -p "$LN_TMP"
+          source .liveniro-tool/src/lib/common.sh
+          apt_install build-essential cmake pkg-config file libgl1-mesa-dev libglu1-mesa-dev libgl1-mesa-dri
+          apt_install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
+          retry_network git -c advice.detachedHead=false clone -q --depth 1 --branch 6.0 https://github.com/raysan5/raylib.git "$LN_TMP/raylib"
+          git -C "$LN_TMP/raylib" rev-parse HEAD
+          cmake -S "$LN_TMP/raylib" -B "$LN_TMP/raylib/build" -DBUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+          cmake --build "$LN_TMP/raylib/build" -j "$(nproc)"
+          sudo_if_needed cmake --install "$LN_TMP/raylib/build"
+          pkg-config --modversion raylib
+          [[ "$(pkg-config --modversion raylib)" =~ ^6[.]0([.]0)?$ ]]
+      - name: Start verified virtual audio workaround
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export LN_TMP="$RUNNER_TEMP/liveniro-audio"
+          mkdir -p "$LN_TMP/pulse"
+          chmod 700 "$LN_TMP/pulse"
+          source .liveniro-tool/src/lib/common.sh
+          source .liveniro-tool/src/lib/live.sh
+          apt_install pulseaudio pulseaudio-utils
+          live_audio_start
+          [[ "$(pactl get-default-sink)" == live ]]
+          printf 'PULSE_SERVER=%s\nPULSE_RUNTIME_PATH=%s\nSDL_AUDIODRIVER=%s\n' "$PULSE_SERVER" "$PULSE_RUNTIME_PATH" "$SDL_AUDIODRIVER" >> "$GITHUB_ENV"
+      - name: Run original LiveNiro composite Action
+        id: record
+        uses: ./.liveniro-tool
+        with:
+          path: the_ultimate_golf
+          stack: auto
+          screen: 1920x1080
+          warmup: '2'
+          duration: '40'
+          fps: '15'
+          gif-width: '800'
+          actions: |
+            sh mkdir -p "$GITHUB_WORKSPACE/.drag-evidence"
+            wait 1
+            hold space 0.3
+            wait 2
+            sh ffmpeg -nostdin -loglevel error -y -f x11grab -draw_mouse 0 -video_size 1920x1080 -i "$DISPLAY+0,0" -frames:v 1 "$GITHUB_WORKSPACE/.drag-evidence/01-name-entry.png"
+            type LIVENIRO
+            wait 1
+            hold Return 0.2
+            wait 2
+            sh ffmpeg -nostdin -loglevel error -y -f x11grab -draw_mouse 0 -video_size 1920x1080 -i "$DISPLAY+0,0" -frames:v 1 "$GITHUB_WORKSPACE/.drag-evidence/02-main-menu.png"
+            move 490 350
+            wait 1
+            sh xdotool mousedown 1; sleep 0.20; xdotool mouseup 1
+            wait 2
+            sh ffmpeg -nostdin -loglevel error -y -f x11grab -draw_mouse 0 -video_size 1920x1080 -i "$DISPLAY+0,0" -frames:v 1 "$GITHUB_WORKSPACE/.drag-evidence/03-difficulty.png"
+            move 960 580
+            wait 1
+            sh xdotool mousedown 1; sleep 0.20; xdotool mouseup 1
+            wait 2
+            sh ffmpeg -nostdin -loglevel error -y -f x11grab -draw_mouse 0 -video_size 1920x1080 -i "$DISPLAY+0,0" -frames:v 1 "$GITHUB_WORKSPACE/.drag-evidence/04-before-shot.png"
+            move 172 982
+            wait 0.5
+            sh xdotool mousedown 1; sleep 0.30
+            move 172 1008
+            wait 0.4
+            move 172 1034
+            wait 0.4
+            move 172 1060
+            wait 1
+            sh ffmpeg -nostdin -loglevel error -y -f x11grab -draw_mouse 0 -video_size 1920x1080 -i "$DISPLAY+0,0" -frames:v 1 "$GITHUB_WORKSPACE/.drag-evidence/05-aiming-held.png"
+            sh date +SHOT_RELEASE_%s.%N; xdotool mouseup 1
+            wait 0.5
+            sh ffmpeg -nostdin -loglevel error -y -f x11grab -draw_mouse 0 -video_size 1920x1080 -i "$DISPLAY+0,0" -frames:v 1 "$GITHUB_WORKSPACE/.drag-evidence/06-after-release.png"
+            wait 5
+            sh ffmpeg -nostdin -loglevel error -y -f x11grab -draw_mouse 0 -video_size 1920x1080 -i "$DISPLAY+0,0" -frames:v 1 "$GITHUB_WORKSPACE/.drag-evidence/07-settled.png"
+            hold r 0.2
+            wait 2
+            sh ffmpeg -nostdin -loglevel error -y -f x11grab -draw_mouse 0 -video_size 1920x1080 -i "$DISPLAY+0,0" -frames:v 1 "$GITHUB_WORKSPACE/.drag-evidence/08-after-reset.png"
+          name: drag-test
+          output-dir: .liveniro
+          readme: ''
+          commit: 'false'
+          upload-artifact: 'true'
+          cache: 'false'
+      - name: Validate generated media
+        if: always()
+        shell: bash
+        env:
+          ACTUAL_STACK: ${{ steps.record.outputs.stack }}
+          ACTUAL_MODE: ${{ steps.record.outputs.mode }}
+          ACTUAL_GIF: ${{ steps.record.outputs.gif }}
+          ACTUAL_MP4: ${{ steps.record.outputs.mp4 }}
+          ACTUAL_POSTER: ${{ steps.record.outputs.poster }}
+        run: |
+          set -Eeuo pipefail
+          echo "Detected stack: $ACTUAL_STACK; mode: $ACTUAL_MODE"
+          printf 'Output paths: %s | %s | %s\n' "$ACTUAL_GIF" "$ACTUAL_MP4" "$ACTUAL_POSTER"
+          if [[ -f "$RUNNER_TEMP/liveniro/app.log" ]]; then
+            echo '=== Complete application log ==='
+            cat "$RUNNER_TEMP/liveniro/app.log"
+          fi
+          git diff --exit-code -- README.md
+          echo 'PASS: README unchanged'
+          python3 - <<'PY'
+          import json, pathlib, subprocess, hashlib, os
+          root = pathlib.Path(".liveniro")
+          assert os.environ["ACTUAL_STACK"] == "cpp"
+          assert os.environ["ACTUAL_MODE"] == "window"
+          for ext, dim in [("mp4",(1920,1080)),("gif",(800,450)),("png",(800,450))]:
+              p = root / f"drag-test.{ext}"
+              assert p.is_file() and p.stat().st_size > 0, f"Missing/empty: {p}"
+              info = json.loads(subprocess.check_output(["ffprobe","-v","error","-count_frames","-show_streams","-show_format","-of","json",str(p)]))
+              v = next(s for s in info["streams"] if s["codec_type"] == "video")
+              dur = float(info["format"].get("duration",0))
+              frames = int(v.get("nb_read_frames","0"))
+              raw = subprocess.check_output(["ffmpeg","-v","error","-i",str(p),"-vf","scale=64:36,format=gray","-f","rawvideo","-pix_fmt","gray","-"])
+              n=64*36
+              chunks=[raw[i:i+n] for i in range(0,len(raw),n) if len(raw[i:i+n]) == n]
+              assert chunks, f"No decoded frames: {p}"
+              unique=len(set(hashlib.sha256(f).digest() for f in chunks))
+              means=[sum(f)/n for f in chunks]
+              spans=[max(f)-min(f) for f in chunks]
+              result={"file":str(p),"bytes":p.stat().st_size,"codec":v["codec_name"],"dimensions":[v["width"],v["height"]],"fps":v["avg_frame_rate"],"duration":dur,"frames":frames,"decoded_frames":len(chunks),"unique_downsampled_frames":unique,"min_mean_luma":round(min(means),2),"max_pixel_range":max(spans),"audio_tracks":sum(s["codec_type"]=="audio" for s in info["streams"]),"sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
+              print("MEDIA_RESULT "+json.dumps(result),flush=True)
+              assert (v["width"],v["height"]) == dim
+              assert max(means)>10 and max(spans)>20, f"Black/uniform image: {p}"
+              if ext!="png":
+                  assert 39 <= dur <= 41 and frames>100 and unique>10, f"Duration/animation mismatch: {p}"
+              else:
+                  assert frames == 1
+              assert os.environ[{"mp4":"ACTUAL_MP4","gif":"ACTUAL_GIF","png":"ACTUAL_POSTER"}[ext]] == str(p)
+          print("PASS: GIF, MP4 and poster decode; dimensions, duration, motion and output paths verified")
+          PY
+      - name: Inspect shot evidence and verify source integrity
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git diff --exit-code -- README.md the_ultimate_golf/the_ultimate_golf.c
+          git -C .liveniro-tool diff --exit-code
+          python3 - <<'PY'
+          import pathlib, subprocess, hashlib, json
+          root=pathlib.Path(".drag-evidence")
+          labels=["01-name-entry","02-main-menu","03-difficulty","04-before-shot","05-aiming-held","06-after-release","07-settled","08-after-reset"]
+          results={}
+          for label in labels:
+              p=root/(label+".png")
+              assert p.is_file() and p.stat().st_size>0, f"Missing screenshot {p}"
+              raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(p),"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-"])
+              assert len(raw)==1920*1080*3
+              def pixel(x,y):
+                  i=(y*1920+x)*3
+                  return list(raw[i:i+3])
+              # The first HUD stroke pip is centered at (970,35).
+              pip=pixel(970,35)
+              # Bright neutral pixels in the first lane near the ball path.
+              candidates=[]
+              for y in range(600,1001):
+                  for x in range(166,178):
+                      a=pixel(x,y)
+                      if min(a)>=215 and max(a)-min(a)<=20:
+                          candidates.append((x,y))
+              result={"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"first_stroke_pip_rgb":pip,"bright_neutral_pixel_count":len(candidates),"bright_neutral_y_min":min((p[1] for p in candidates),default=None),"bright_neutral_y_max":max((p[1] for p in candidates),default=None)}
+              results[label]=result
+              print("SHOT_EVIDENCE "+label+" "+json.dumps(result),flush=True)
+          def red(p): return p[0]>170 and p[0]>p[1]+60 and p[0]>p[2]+60
+          checks={"initial_pip_unspent":not red(results["04-before-shot"]["first_stroke_pip_rgb"]),"aiming_pip_unspent":not red(results["05-aiming-held"]["first_stroke_pip_rgb"]),"release_pip_spent":red(results["06-after-release"]["first_stroke_pip_rgb"]),"settled_pip_spent":red(results["07-settled"]["first_stroke_pip_rgb"]),"reset_pip_unspent":not red(results["08-after-reset"]["first_stroke_pip_rgb"])}
+          print("STROKE_PIP_CHECKS "+json.dumps(checks))
+          (root/"inspection.json").write_text(json.dumps({"screenshots":results,"checks":checks},indent=2))
+          assert all(checks.values()), "Stroke pip transition not verified; inspect screenshots"
+          print("PASS: first stroke pip changed only after release and reset afterward; ball motion and exact counter text require visual review")
+          PY
+      - name: Upload shot screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: liveniro-drag-evidence
+          path: .drag-evidence
+          include-hidden-files: true
+          if-no-files-found: warn
