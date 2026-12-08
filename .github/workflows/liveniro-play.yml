@@ -167,7 +167,7 @@ jobs:
               digest = hashlib.sha256(p.read_bytes()).hexdigest()
               if ext == "png":
                   data = p.read_bytes()
-                  assert data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"), f"Invalid PNG: {p}"
+                  assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), f"Invalid PNG: {p}"
                   assert struct.unpack(">II", data[16:24]) == expected, f"Invalid PNG dimensions: {p}"
                   print(json.dumps({"file": str(p), "bytes": p.stat().st_size,
                                     "dimensions": expected, "type": "still image",
