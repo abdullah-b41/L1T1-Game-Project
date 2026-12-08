@@ -153,7 +153,7 @@ jobs:
           [[ "$ACTUAL_STACK" == cpp ]]
           [[ "$ACTUAL_MODE" == window ]]
           python3 - <<'PY'
-          import json, pathlib, subprocess, hashlib
+          import json, pathlib, subprocess, hashlib, struct
           root = pathlib.Path(".liveniro")
           for ext, expected in [("mp4", (1920,1080)), ("gif", (800,450)), ("png", (800,450))]:
               p = root / f"ultimate-golf.{ext}"
@@ -163,15 +163,24 @@ jobs:
                   "-show_format", "-of", "json", str(p)
               ]))
               video = next(s for s in info["streams"] if s["codec_type"] == "video")
+              assert (video["width"], video["height"]) == expected, f"Wrong dimensions: {p}"
+              digest = hashlib.sha256(p.read_bytes()).hexdigest()
+              if ext == "png":
+                  data = p.read_bytes()
+                  assert data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"), f"Invalid PNG: {p}"
+                  assert struct.unpack(">II", data[16:24]) == expected, f"Invalid PNG dimensions: {p}"
+                  print(json.dumps({"file": str(p), "bytes": p.stat().st_size,
+                                    "dimensions": expected, "type": "still image",
+                                    "sha256": digest}))
+                  continue
               frames = int(video.get("nb_read_frames", "0"))
               duration = float(info["format"].get("duration", 0))
-              assert (video["width"], video["height"]) == expected, f"Wrong dimensions: {p}"
               assert frames > 0 and duration > 0, f"No frames/duration: {p}"
               print(json.dumps({
                   "file": str(p), "bytes": p.stat().st_size,
                   "dimensions": expected, "duration_seconds": duration,
                   "frames": frames, "codec": video["codec_name"],
-                  "sha256": hashlib.sha256(p.read_bytes()).hexdigest()
+                  "sha256": digest
               }))
           print("PASS: GIF, MP4 and poster are present and decodable.")
           PY
