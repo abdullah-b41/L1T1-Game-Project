@@ -1,5 +1,5 @@
 name: Ultimate Golf — LiveNiro Demo
-run-name: Ultimate Golf demo (\${{ github.ref_name }})
+run-name: Ultimate Golf demo (${{ github.ref_name }})
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: liveniro-ultimate-golf-\${{ github.ref }}
+  group: liveniro-ultimate-golf-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -92,7 +92,7 @@ jobs:
           screen: 1920x1080
           wait-timeout: '180'
           warmup: '2'
-          duration: \${{ inputs.duration || 40 }}
+          duration: ${{ inputs.duration || 40 }}
           fps: '15'
           gif-width: '800'
           actions: |
@@ -145,8 +145,8 @@ jobs:
         if: steps.play.outcome == 'success'
         shell: bash
         env:
-          ACTUAL_STACK: \${{ steps.play.outputs.stack }}
-          ACTUAL_MODE: \${{ steps.play.outputs.mode }}
+          ACTUAL_STACK: ${{ steps.play.outputs.stack }}
+          ACTUAL_MODE: ${{ steps.play.outputs.mode }}
         run: |
           set -Eeuo pipefail
           echo "Detected stack: $ACTUAL_STACK; mode: $ACTUAL_MODE"
