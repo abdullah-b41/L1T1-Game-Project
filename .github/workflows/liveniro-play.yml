@@ -90,6 +90,24 @@ jobs:
           path: the_ultimate_golf
           stack: auto
           screen: 1920x1080
+          setup: |
+            # Run live sessions skip the toolchain steps above, and LiveNiro builds raylib 5.5.
+            # This game needs 6.0, so build it here unless 6.0 is already installed.
+            if ! [[ "$(pkg-config --modversion raylib 2>/dev/null)" =~ ^6[.]0([.]0)?$ ]]; then
+              SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO=sudo
+              $SUDO apt-get update -qq
+              $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+                build-essential cmake pkg-config git \
+                libgl1-mesa-dev libglu1-mesa-dev libx11-dev libxrandr-dev \
+                libxinerama-dev libxcursor-dev libxi-dev
+              D="$(mktemp -d)"
+              git clone -q --depth 1 --branch 6.0 https://github.com/raysan5/raylib.git "$D/raylib"
+              cmake -S "$D/raylib" -B "$D/raylib/build" -DBUILD_EXAMPLES=OFF \
+                -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF >/dev/null
+              cmake --build "$D/raylib/build" -j "$(nproc)" >/dev/null
+              $SUDO cmake --install "$D/raylib/build" >/dev/null
+              $SUDO ldconfig
+            fi
           wait-timeout: '180'
           warmup: '2'
           duration: ${{ inputs.duration || 40 }}
